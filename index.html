@@ -847,6 +847,7 @@
           <button class="btn btn-success" onclick="showPage('sets')">📋 Create Promo Set</button>
           <button class="btn" style="background:#c0392b;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:14px;cursor:pointer;margin-top:8px;" onclick="deleteAllGPProducts()">🗑️ Delete All GP Products</button>
           <button class="btn" style="background:#8e44ad;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:14px;cursor:pointer;margin-top:8px;" onclick="showBulkImageUpload()">📸 Bulk Upload Images</button>
+          <button class="btn" style="background:#e67e22;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:14px;cursor:pointer;margin-top:8px;" onclick="deleteBySpecialty()">🗂️ Delete by Specialty</button>
         </div>
       </div>
 
@@ -1273,9 +1274,26 @@ function renderBulkSpecialtyList() {
   specs.forEach(function(s) {
     const opt = document.createElement('option');
     opt.value = s;
-    opt.textContent = s + ' (' + products.filter(p => p.specialty === s).length + ' products)';
+    const hasImg = products.filter(p => p.specialty === s && p.images && p.images.length > 0).length;
+    const total = products.filter(p => p.specialty === s).length;
+    opt.textContent = s + ' (' + hasImg + '/' + total + ' have images)';
     sel.appendChild(opt);
   });
+}
+
+function onBulkSpecialtyChange() {
+  const specialty = document.getElementById('bulk-specialty-select').value;
+  const listDiv = document.getElementById('bulk-product-list');
+  const namesDiv = document.getElementById('bulk-product-names');
+  if (!specialty) { listDiv.style.display = 'none'; return; }
+  const specProds = products.filter(function(p) { return p.specialty === specialty; });
+  listDiv.style.display = 'block';
+  namesDiv.innerHTML = specProds.map(function(p, i) {
+    const hasImg = p.images && p.images.length > 0;
+    return '<div style="padding:2px 0;border-bottom:1px solid #eee;">' +
+      '<span style="color:#888;min-width:28px;display:inline-block;">' + (i+1) + '.</span>' +
+      (hasImg ? '🟢 ' : '🔴 ') + (p.name || 'Unknown') + '</div>';
+  }).join('');
 }
 
 async function bulkAssignImages(input) {
@@ -1361,6 +1379,42 @@ async function bulkAssignImages(input) {
   input.value = '';
   renderProducts();
   updateStats();
+}
+
+// ── DELETE BY SPECIALTY ──
+async function deleteBySpecialty() {
+  const specs = [...new Set(products.map(p => p.specialty))].filter(Boolean).sort();
+  if (specs.length === 0) { alert('No products found.'); return; }
+
+  // Build a simple select dialog using prompt with numbered list
+  let msg = 'Enter the NUMBER of the specialty to delete:\n\n';
+  specs.forEach(function(s, i) {
+    const count = products.filter(p => p.specialty === s).length;
+    msg += (i+1) + '. ' + s + ' (' + count + ' products)\n';
+  });
+
+  const input = prompt(msg);
+  if (!input) return;
+  const idx = parseInt(input) - 1;
+  if (isNaN(idx) || idx < 0 || idx >= specs.length) {
+    alert('Invalid number. Please try again.');
+    return;
+  }
+
+  const selectedSpec = specs[idx];
+  const count = products.filter(p => p.specialty === selectedSpec).length;
+
+  if (!confirm('Delete ALL ' + count + ' products from:\n"' + selectedSpec + '"?\n\nThis cannot be undone.')) return;
+
+  products = products.filter(function(p) { return p.specialty !== selectedSpec; });
+
+  try { await idbSet('medpromo_products', products); } catch(e) {}
+
+  updateStats();
+  updateSidebarSpecialties();
+  updateSelectOptions();
+  renderProducts();
+  alert('✅ Deleted ' + count + ' products from "' + selectedSpec + '"\n' + products.length + ' products remain.');
 }
 async function initStorage() {
   // STEP 1: Set defaults immediately — products always visible
@@ -2029,11 +2083,51 @@ function renderProductPage() {
   const totalPages = Math.ceil(total / PRODUCTS_PER_PAGE);
 
   // Render only current page — no images on cards to save memory
-  grid.innerHTML = pageProducts.map(p => {
+  // Group products by base name (strip trailing numbers/strengths)
+  function getBaseName(name) {
+    return (name || '').toLowerCase()
+      .replace(/\s*(\d+\.?\d*\s*(mg|mcg|ml|g|iu|%|tab|tabs|cap|caps|syp|inj|drops|cream|gel|lotion|ointment|sachet|patch|spray|solution|suspension|emulsion|powder|granules|strip|bottle|vial|amp|ampoule)s?\b.*)/i, '')
+      .trim();
+  }
+
+  // Group pageProducts by base name + specialty
+  const groups = [];
+  const groupMap = {};
+  pageProducts.forEach(function(p) {
+    const key = getBaseName(p.name) + '||' + (p.specialty || '');
+    if (groupMap[key] === undefined) {
+      groupMap[key] = groups.length;
+      groups.push([p]);
+    } else {
+      groups[groupMap[key]].push(p);
+    }
+  });
+
+  grid.innerHTML = groups.map(function(grp) {
+    const p = grp[0];
     const imgs = getProductImages(p);
     const imgHtml = imgs.length
       ? `<img src="${imgs[0]}" style="width:100%;height:80px;object-fit:cover;border-radius:8px;margin-bottom:6px">`
       : '';
+
+    // If group has multiple variants, show all variants in one card
+    const variantsHtml = grp.length > 1
+      ? grp.map(function(v) {
+          return `<div style="border:1px solid #e0e0e0;border-radius:6px;padding:6px 8px;margin:4px 0;background:#f9f9f9;">
+            <div style="font-size:.82rem;font-weight:600;color:var(--primary)">${v.name || ''}</div>
+            ${renderPriceTags(v)}
+            <div style="display:flex;gap:6px;margin-top:4px;">
+              <button class="btn btn-secondary btn-sm" onclick="editProduct('${v.id}')">✏️ Edit</button>
+              <button class="btn btn-danger btn-sm" onclick="deleteProduct('${v.id}')">🗑</button>
+            </div>
+          </div>`;
+        }).join('')
+      : `${renderPriceTags(p)}
+         <div class="product-actions">
+           <button class="btn btn-secondary btn-sm" onclick="editProduct('${p.id}')">✏️ Edit</button>
+           <button class="btn btn-danger btn-sm" onclick="deleteProduct('${p.id}')">🗑 Delete</button>
+         </div>`;
+
     return `
     <div class="product-card">
       ${imgHtml}
@@ -2041,11 +2135,7 @@ function renderProductPage() {
       ${renderBrandTags(p, 'brand-tag-list product-name')}
       ${p.category ? `<div class="product-generic">${p.category}</div>` : ''}
       ${p.dosage ? `<div style="font-size:.78rem;color:var(--text2)">${p.dosage}</div>` : ''}
-      ${renderPriceTags(p)}
-      <div class="product-actions">
-        <button class="btn btn-secondary btn-sm" onclick="editProduct('${p.id}')">✏️ Edit</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteProduct('${p.id}')">🗑 Delete</button>
-      </div>
+      ${variantsHtml}
     </div>`;
   }).join('');
 
@@ -4064,10 +4154,15 @@ function toggleRates(btnEl, panelId) {
     <p style="font-size:13px;color:#666;margin-bottom:12px;">Select a specialty, then choose multiple images from Gallery. Images will be assigned to products in order.</p>
 
     <label style="font-weight:700;font-size:13px;">Select Specialty:</label>
-    <select id="bulk-specialty-select" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;margin:8px 0 16px;font-size:14px;">
+    <select id="bulk-specialty-select" onchange="onBulkSpecialtyChange()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;margin:8px 0 16px;font-size:14px;">
       <option value="">-- Select Specialty --</option>
     </select>
 
+    <div id="bulk-product-list" style="display:none;margin-bottom:12px;">
+      <label style="font-weight:700;font-size:13px;">Products in order (match your gallery images to this list):</label>
+      <div id="bulk-product-names" style="background:#f5f7fa;border-radius:8px;padding:10px;margin-top:6px;max-height:180px;overflow-y:auto;font-size:12px;line-height:1.8;"></div>
+      <p style="font-size:11px;color:#e74c3c;margin:6px 0 0;">⚠️ Select images from Gallery in the SAME ORDER as above. 🟢 = has image, 🔴 = needs image.</p>
+    </div>
     <label style="font-weight:700;font-size:13px;">Select Images from Gallery:</label>
     <input type="file" accept="image/*" multiple
       style="display:block;margin:8px 0 16px;font-size:13px;"
