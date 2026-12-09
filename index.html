@@ -3798,8 +3798,10 @@ function initGPFilters() {
 }
 
 function filterGP(searchId, sectionId) {
-  const q = (document.getElementById(searchId)?.value || '').toLowerCase().trim();
-  const sec = document.getElementById(sectionId)?.value || '';
+  const _qe = document.getElementById(searchId);
+  const q = ((_qe && _qe.value) || '').toLowerCase().trim();
+  const _se = document.getElementById(sectionId);
+  const sec = (_se && _se.value) || '';
   return GP_PRODUCTS.filter(p => {
     const matchSec = !sec || p.specialty === sec;
     const matchQ = !q || p.name.toLowerCase().includes(q) || p.specialty.toLowerCase().includes(q);
