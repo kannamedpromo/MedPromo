@@ -1469,8 +1469,14 @@ async function initStorage() {
       }
     }
 
-    // Save merged products back to IDB
-    await idbSet('medpromo_products', products);
+    // Images are now loaded in memory — redraw the screen so they show
+    updateStats();
+    renderProducts();
+    renderSets();
+    renderPresentPage();
+
+    // Save merged products back to IDB (slim, without images — images are stored separately)
+    try { await idbSet('medpromo_products', products.map(function(p){ var c = Object.assign({}, p); delete c.images; delete c.image; return c; })); } catch(e) {}
 
   } catch(err) {
     // IDB failed — products already set from defaults above, nothing to do
