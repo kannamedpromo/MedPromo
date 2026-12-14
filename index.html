@@ -1417,6 +1417,8 @@ async function deleteBySpecialty() {
   alert('✅ Deleted ' + count + ' products from "' + selectedSpec + '"\n' + products.length + ' products remain.');
 }
 async function initStorage() {
+  // Ask the browser to keep MedPromo's data permanently (stops images being auto-deleted)
+  try { if (navigator.storage && navigator.storage.persist) { navigator.storage.persist().then(function(ok){ console.log('Persistent storage:', ok); }); } } catch(e) {}
   // STEP 1: Set defaults immediately — products always visible
   products = MEDPROMO_DEFAULTS.slice();
   promoSets = [];
@@ -1864,7 +1866,7 @@ async function saveProductsNow() {
     store.put(promoSets, 'medpromo_sets');
 
     tx.oncomplete = () => console.log('Saved OK — images stored separately');
-    tx.onerror = (e) => console.error('Save failed:', e);
+    tx.onerror = (e) => { console.error('Save failed:', e); try { alert('⚠️ Could not save images — tablet storage may be full. Free up space on the tablet and try again.'); } catch(x) {} };
 
     // localStorage backup — slim only (no images, stays small)
     try {
